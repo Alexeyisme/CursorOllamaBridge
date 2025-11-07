@@ -9,6 +9,14 @@ PORT="${OLLAMA_PORT:-11434}"
 NGROK_BIN="${NGROK_BIN:-ngrok}"
 NGROK_REGION="${NGROK_REGION:-}"
 NGROK_AUTHTOKEN="${NGROK_AUTHTOKEN:-}"
+NGROK_BASIC_AUTH="${NGROK_BASIC_AUTH:-}"
+NGROK_BASIC_USER=""
+NGROK_BASIC_PASS=""
+BASE_WITH_CREDS=""
+BASE_LINE=""
+API_KEY_LINE="Any dummy string (e.g. 123)"
+FOOTER_LINE=""
+EXTRA_BASE_LINE=""
 JUST_LIST=0
 
 # Minimal arg parsing: [-l|--list] to list models, [-h|--help] for help
@@ -29,6 +37,7 @@ Environment variables:
   NGROK_BIN       ngrok executable to run (default: ngrok in PATH).
   NGROK_REGION    Optional ngrok region (e.g. us, eu).
   NGROK_AUTHTOKEN ngrok token to apply automatically.
+  NGROK_BASIC_AUTH Basic auth credential to protect the tunnel (format user:pass).
 USAGE
     exit 0 ;;
   -l|--list)
@@ -92,6 +101,7 @@ fi
 # Start ngrok
 args=(http "${PORT}" --log=stdout)
 [[ -n "${NGROK_REGION}" ]] && args+=(--region "${NGROK_REGION}")
+[[ -n "${NGROK_BASIC_AUTH}" ]] && args+=(--basic-auth "${NGROK_BASIC_AUTH}")
 "${NGROK_BIN}" "${args[@]}" >/tmp/ngrok.log 2>&1 &
 NGROK_PID=$!
 
@@ -113,6 +123,34 @@ if [[ -z "${BASE}" ]]; then
   exit 1
 fi
 
+if [[ -n "${NGROK_BASIC_AUTH}" ]]; then
+  NGROK_BASIC_USER="${NGROK_BASIC_AUTH%%:*}"
+  NGROK_BASIC_PASS="${NGROK_BASIC_AUTH#*:}"
+  if [[ "${NGROK_BASIC_AUTH}" != *:* || -z "${NGROK_BASIC_USER}" || -z "${NGROK_BASIC_PASS}" ]]; then
+    echo "NGROK_BASIC_AUTH must be provided as user:password" >&2
+    exit 1
+  fi
+  case "${BASE}" in
+    https://*)
+      BASE_WITH_CREDS="https://${NGROK_BASIC_USER}:${NGROK_BASIC_PASS}@${BASE#https://}"
+      ;;
+    http://*)
+      BASE_WITH_CREDS="http://${NGROK_BASIC_USER}:${NGROK_BASIC_PASS}@${BASE#http://}"
+      ;;
+    *)
+      BASE_WITH_CREDS="${BASE}"
+      ;;
+  esac
+fi
+
+if [[ -n "${NGROK_BASIC_AUTH}" ]]; then
+  BASE_LINE="${BASE_WITH_CREDS}"
+  FOOTER_LINE="(Basic auth is enabled via NGROK_BASIC_AUTH)"
+else
+  BASE_LINE="${BASE}"
+  FOOTER_LINE="WARNING: No auth configured — set NGROK_BASIC_AUTH=user:password to avoid exposing Ollama (see README.md for details)."
+fi
+
 # Prepare a pretty list for the instruction output
 MODELS_TEXT=$(list_models | sed 's/^/   - /')
 if [[ -z "${MODELS_TEXT}" ]]; then
@@ -124,10 +162,13 @@ cat <<EOF
 Cursor ↔ Ollama Bridge
 
 1) Cursor → Settings → Models → API Keys → *Override OpenAI Base URL*:
-   ${BASE}
+   ${BASE_LINE}
 
 2) Cursor → Settings → Models → API Keys → *OpenAI API Key*:
-   Any dummy string (e.g. 123)
+   ${API_KEY_LINE}
+
+   ${FOOTER_LINE}
+
 
 3) Cursor → Settings → Models → Models → *Add Custom Model*:
    Copy-paste any of locally available models:
